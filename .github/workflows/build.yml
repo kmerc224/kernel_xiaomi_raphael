@@ -1,0 +1,180 @@
+name: Build Raphael Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      lto:
+        description: "Enable clang LTO (first build recommend false)"
+        type: boolean
+        default: false
+      ksu:
+        description: "Enable KernelSU (CONFIG_KSU)"
+        type: boolean
+        default: true
+  push:
+    branches:
+      - zundamon-evo-public
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+
+    env:
+      ARCH: arm64
+      SUBARCH: arm64
+      LLVM: "1"
+      CLANG_TRIPLE: aarch64-linux-gnu-
+      CROSS_COMPILE: aarch64-linux-gnu-
+      CROSS_COMPILE_COMPAT: arm-linux-gnueabi-
+      LD_COMPAT: ld.lld
+      HOSTCC: gcc
+      HOSTCXX: g++
+      KBUILD_BUILD_USER: kmerc224
+      KBUILD_BUILD_HOST: github-actions
+      ENABLE_LTO: ${{ github.event.inputs.lto || 'false' }}
+      ENABLE_KSU: ${{ github.event.inputs.ksu || 'true' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/aspnet || true
+          sudo apt-get clean
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            bc bison build-essential ccache cpio curl \
+            device-tree-compiler flex git libelf-dev libssl-dev libyaml-dev \
+            libncurses5-dev pkg-config python3 rsync unzip zip zlib1g-dev p7zip-full \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+          df -h
+
+      - name: Setup Mandisa clang 17
+        run: |
+          set -euo pipefail
+          TC_DIR="$RUNNER_TEMP/mandisa-clang17"
+          mkdir -p "$TC_DIR"
+
+          curl -fL --retry 3 -o "$RUNNER_TEMP/mandisa.7z" \
+            https://github.com/Mandi-Sa/clang/releases/download/amd64-kernel-arm-17/llvm17.0.0-binutils2.41.50_amd64-kernel-arm-20230719.7z
+
+          7z x "$RUNNER_TEMP/mandisa.7z" -o"$TC_DIR" >/dev/null
+
+          CLANG_PATH="$(find "$TC_DIR" -maxdepth 5 -name clang -print -quit)"
+          if [ -z "$CLANG_PATH" ]; then
+            echo "clang not found in $TC_DIR"
+            find "$TC_DIR" -maxdepth 3 -type d | head -30
+            exit 1
+          fi
+
+          BIN_DIR="$(dirname "$CLANG_PATH")"
+          echo "$BIN_DIR" >> "$GITHUB_PATH"
+
+          "$BIN_DIR/clang" --version
+          "$BIN_DIR/ld.lld" --version
+          "$BIN_DIR/clang" -print-resource-dir
+
+      - name: Patch 4.14 build quirks
+        run: |
+          set -euo pipefail
+
+          # 4.14 的 scripts/dtc/Makefile 用 HOSTLDLIBS_dtc，
+          # 但 scripts/Makefile.host 读的是 HOSTLOADLIBES_dtc。
+          if grep -q 'HOSTLDLIBS_dtc' scripts/dtc/Makefile; then
+            sed -i 's/HOSTLDLIBS_dtc/HOSTLOADLIBES_dtc/' scripts/dtc/Makefile
+          fi
+          grep -n 'HOSTLOADLIBES_dtc' scripts/dtc/Makefile || true
+
+          # MLGO regalloc advisor 需要内嵌模型；没有就删掉。
+          sed -i '/regalloc-enable-advisor/d' Makefile
+
+          # 让 host dtc 链接 libyaml（部分树需要显式补）
+          if ! grep -q 'HOSTLOADLIBES_dtc.*-lyaml' scripts/dtc/Makefile; then
+            echo 'HOSTLOADLIBES_dtc += -lyaml' >> scripts/dtc/Makefile
+          fi
+
+      - name: Configure
+        run: |
+          set -euo pipefail
+
+          make O=out raphael_defconfig
+
+          if [ "$ENABLE_KSU" = "true" ]; then
+            ./scripts/config --file out/.config -e KSU -e KSU_LSM_SECURITY_HOOKS
+          fi
+
+          if [ "$ENABLE_LTO" = "true" ]; then
+            ./scripts/config --file out/.config -e LTO_CLANG
+          else
+            ./scripts/config --file out/.config -d LTO_CLANG
+          fi
+
+          make O=out olddefconfig
+
+          echo "---- relevant config ----"
+          grep -E '^CONFIG_(KSU|KSU_LSM|LTO_CLANG|MODULES|KPROBES)' out/.config || true
+
+          if [ "$ENABLE_KSU" = "true" ]; then
+            grep -q '^CONFIG_KSU=y' out/.config
+          fi
+
+      - name: Build Image.gz-dtb
+        run: |
+          set -euo pipefail
+          make O=out -j"$(nproc)" KCFLAGS="-Wno-error" Image.gz-dtb 2>&1 | tee build.log
+
+          ls -lh out/arch/arm64/boot/Image.gz-dtb
+          file out/arch/arm64/boot/Image.gz-dtb
+
+      - name: Package AnyKernel3
+        run: |
+          set -euo pipefail
+
+          git clone --depth 1 https://github.com/osm0sis/AnyKernel3.git ak3
+          rm -rf ak3/.git ak3/README.md ak3/.github
+
+          cp out/arch/arm64/boot/Image.gz-dtb ak3/kernel
+          cp ci/anykernel.sh ak3/anykernel.sh
+
+          ZIP="raphael-Image-${GITHUB_RUN_NUMBER}.zip"
+          (cd ak3 && zip -r9 "../$ZIP" . -x ".git/*")
+          ls -lh "$ZIP"
+
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      - name: Upload kernel + AnyKernel3
+        uses: actions/upload-artifact@v4
+        with:
+          name: raphael-Image-${{ github.run_number }}
+          path: |
+            raphael-Image-*.zip
+            out/arch/arm64/boot/Image.gz-dtb
+            build.log
+          if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}
+          path: build.log
+          if-no-files-found: ignore
