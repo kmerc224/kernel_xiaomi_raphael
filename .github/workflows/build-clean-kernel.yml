@@ -23,6 +23,7 @@ env:
     O=out ARCH=arm64 CC=clang
     CLANG_TRIPLE=aarch64-linux-gnu-
     LD=ld.lld LLVM=1 LLVM_IAS=1
+    HOSTLOADLIBES_dtc=-lyaml
 
 jobs:
   build:
