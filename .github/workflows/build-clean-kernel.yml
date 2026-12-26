@@ -76,8 +76,12 @@ jobs:
         if: ${{ inputs.enable_kvm == true }}
         run: |
           ./scripts/config --file out/.config \
-            -e VIRTUALIZATION -e KVM -e VSOCKETS -e VHOST_NET -e VHOST_VSOCK
+            -e VIRTUALIZATION -e KVM -e VSOCKETS -e VHOST_NET -e VHOST_VSOCK \
+            -e HARDEN_BRANCH_PREDICTOR
           make $MAKE_ARGS olddefconfig
+          # 4.14 backport 缺陷：current->pids[PIDTYPE_PID].pid 是 5.x 成员，4.14 应为 task_pid(current)
+          sed -i 's/current->pids\[PIDTYPE_PID\]\.pid/task_pid(current)/' virt/kvm/kvm_main.c
+          grep -n "oldpid != task_pid(current)" virt/kvm/kvm_main.c
 
       - name: Confirm LTO / KVM setting
         run: |
