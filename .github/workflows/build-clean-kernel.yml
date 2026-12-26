@@ -79,9 +79,13 @@ jobs:
             -e VIRTUALIZATION -e KVM -e VSOCKETS -e VHOST_NET -e VHOST_VSOCK \
             -e HARDEN_BRANCH_PREDICTOR
           make $MAKE_ARGS olddefconfig
-          # 4.14 backport 缺陷：current->pids[PIDTYPE_PID].pid 是 5.x 成员，4.14 应为 task_pid(current)
+          # 4.14 backport 缺陷修复（仅在 enable_kvm 时临时应用，不改仓库源码）
+          # 1) current->pids[PIDTYPE_PID].pid 是 5.x 成员，4.14 应为 task_pid(current)
           sed -i 's/current->pids\[PIDTYPE_PID\]\.pid/task_pid(current)/' virt/kvm/kvm_main.c
           grep -n "oldpid != task_pid(current)" virt/kvm/kvm_main.c
+          # 2) synchronize_rcu_bh 在 4.14 已合并进 synchronize_rcu（见 include/linux/rcupdate.h:790）
+          sed -i 's/synchronize_rcu_bh()/synchronize_rcu()/' drivers/vhost/net.c
+          grep -n "synchronize_rcu()" drivers/vhost/net.c
 
       - name: Confirm LTO / KVM setting
         run: |
