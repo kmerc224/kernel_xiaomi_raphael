@@ -38,6 +38,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison flex build-essential libssl-dev libelf-dev \
+            libyaml-dev \
             zstd lz4 device-tree-compiler curl ca-certificates \
             cpio python3 xz-utils file
           sudo ln -sfn /usr/bin/python3 /usr/bin/python || true
@@ -71,6 +72,7 @@ jobs:
 
       - name: Build kernel
         run: |
+          set -o pipefail
           make -j"$(nproc)" $MAKE_ARGS Image.gz dtbo.img Image.gz-dtb 2>&1 | tee build.log
 
       - name: Prepare artifacts
