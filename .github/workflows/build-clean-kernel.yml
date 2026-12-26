@@ -12,6 +12,11 @@ on:
         type: boolean
         required: false
         default: true
+      enable_kvm:
+        description: '开启 KVM 虚拟化支持（DroidVM 实验，默认关闭；真机需 EL2 可用）'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -67,9 +72,16 @@ jobs:
           ./scripts/config --file out/.config -d LTO_CLANG -e LTO_NONE
           make $MAKE_ARGS olddefconfig
 
-      - name: Confirm LTO setting
+      - name: Enable KVM (DroidVM experiment, only when requested)
+        if: ${{ inputs.enable_kvm == true }}
         run: |
-          grep -E '^CONFIG_LTO' out/.config
+          ./scripts/config --file out/.config \
+            -e VIRTUALIZATION -e KVM -e VSOCKETS -e VHOST_NET -e VHOST_VSOCK
+          make $MAKE_ARGS olddefconfig
+
+      - name: Confirm LTO / KVM setting
+        run: |
+          grep -E '^CONFIG_(LTO|VIRTUALIZATION|KVM|VHOST|VSOCKETS)' out/.config
 
       - name: Build kernel
         run: |
