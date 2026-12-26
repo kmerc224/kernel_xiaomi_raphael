@@ -1,0 +1,93 @@
+name: Build Clean Kernel (raphael)
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: '源码分支/标签/提交；留空则使用触发工作流的分支'
+        required: false
+        default: ''
+      enable_lto:
+        description: '开启 clang LTO（云端资源足够，默认开启；取消则关闭以加速）'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android17-release/clang-r596125.tar.gz
+  # 与官方 CI 的 CUSTOM_CMDS / EXTRA_CMDS 对齐，写在 make 命令行以覆盖 Makefile 内的 =
+  MAKE_ARGS: >-
+    O=out ARCH=arm64 CC=clang
+    CLANG_TRIPLE=aarch64-linux-gnu-
+    LD=ld.lld LLVM=1 LLVM_IAS=1
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.kernel_ref || github.ref }}
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex build-essential libssl-dev libelf-dev \
+            zstd lz4 device-tree-compiler curl ca-certificates \
+            cpio python3 xz-utils file
+          sudo ln -sfn /usr/bin/python3 /usr/bin/python || true
+
+      - name: Download AOSP clang-r596125
+        run: |
+          mkdir -p "$RUNNER_TEMP/clang"
+          curl -fsSL "$CLANG_URL" -o "$RUNNER_TEMP/clang.tar.gz"
+          tar -xzf "$RUNNER_TEMP/clang.tar.gz" -C "$RUNNER_TEMP/clang"
+          test -x "$RUNNER_TEMP/clang/bin/clang"
+          echo "$RUNNER_TEMP/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Verify toolchain
+        run: |
+          clang --version
+          ld.lld --version
+
+      - name: Read defconfig
+        run: |
+          make $MAKE_ARGS raphael_defconfig
+
+      - name: Disable LTO (only when requested)
+        if: ${{ inputs.enable_lto == false }}
+        run: |
+          ./scripts/config --file out/.config -d LTO_CLANG -e LTO_NONE
+          make $MAKE_ARGS olddefconfig
+
+      - name: Confirm LTO setting
+        run: |
+          grep -E '^CONFIG_LTO' out/.config
+
+      - name: Build kernel
+        run: |
+          make -j"$(nproc)" $MAKE_ARGS Image.gz dtbo.img Image.gz-dtb 2>&1 | tee build.log
+
+      - name: Prepare artifacts
+        run: |
+          mkdir -p artifacts
+          BOOT=out/arch/arm64/boot
+          cp -f "$BOOT/Image.gz" artifacts/Image.gz
+          cp -f "$BOOT/dtbo.img" artifacts/dtbo.img
+          # Image.gz-dtb = cat Image.gz $(DTB_OBJS)，精确拆出 dtb 段，
+          # 保证 Image.gz + dtb 可拼回原 Image.gz-dtb
+          GZ_SIZE=$(wc -c < "$BOOT/Image.gz")
+          tail -c +$((GZ_SIZE + 1)) "$BOOT/Image.gz-dtb" > artifacts/dtb
+          ls -lh artifacts/
+
+      - name: Upload kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: raphael-clean-kernel
+          path: artifacts/
+          if-no-files-found: error
