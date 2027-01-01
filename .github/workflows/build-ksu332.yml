@@ -64,15 +64,17 @@ jobs:
 
       - name: Replace drivers/staging/kernelsu with upstream kernel/
         run: |
+          KSU_ABS="$(pwd)/drivers/staging/kernelsu"
+          echo "KSU_ABS=$KSU_ABS" >> "$GITHUB_ENV"
           echo "before:"
           find drivers/staging/kernelsu -type f | wc -l
           rm -rf drivers/staging/kernelsu
           cp -r "$KSU_SRC" drivers/staging/kernelsu
           # in-tree build reads Makefile (not Kbuild); upstream Kbuild defines obj-$(CONFIG_KSU) and kernelsu-objs
           cp drivers/staging/kernelsu/Kbuild drivers/staging/kernelsu/Makefile
-          # upstream KSU_KERNEL_DIR assumes OOT M= builds; under O=out it resolves
-          # relative to out/, so pin absolute srctree paths for -I
-          echo 'ccflags-y += -I$(abspath $(srctree))/drivers/staging/kernelsu -I$(abspath $(srctree))/drivers/staging/kernelsu/include -I$(abspath $(srctree))/drivers/staging/kernelsu/include/uapi' >> drivers/staging/kernelsu/Makefile
+          # upstream Kbuild assumes OOT M= builds; under O=out -I resolves
+          # relative to out/, so pin literal absolute paths
+          echo "ccflags-y += -I$KSU_ABS -I$KSU_ABS/include -I$KSU_ABS/include/uapi" >> drivers/staging/kernelsu/Makefile
           echo "after:"
           find drivers/staging/kernelsu -type f | wc -l
 
