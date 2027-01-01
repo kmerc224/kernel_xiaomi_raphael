@@ -84,35 +84,15 @@ jobs:
           echo "=== KSU / KPROBES config ==="
           grep -E "CONFIG_KSU=|CONFIG_KPROBES=|CONFIG_EXT4_FS=" out/.config
 
-      - name: Probe KSU submodule build (fast error feedback)
-        id: probe
-        run: |
-          set +e
-          make -j"$(nproc)" $MAKE_ARGS drivers/staging/kernelsu/kernelsu.o 2>&1 | tee ksu-probe.log
-          RC=${PIPESTATUS[0]}
-          echo "probe_exit=$RC" | tee -a ksu-probe.log
-          echo "probe_exit=$RC" >> "$GITHUB_OUTPUT"
-
-      - name: Upload KSU probe log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ksu332-probe-log
-          path: ksu-probe.log
-          if-no-files-found: ignore
-
-      - name: Fail fast if KSU probe failed
-        if: steps.probe.outputs.probe_exit != '0'
-        run: |
-          echo "KSU 3.3.2 failed to compile against 4.14 kernel; see ksu332-probe-log"
-          exit 1
-
       - name: Build kernel
         id: build
-        if: steps.probe.outputs.probe_exit == '0'
         run: |
-          set -o pipefail
-          make -j"$(nproc)" $MAKE_ARGS Image.gz dtbo.img Image.gz-dtb 2>&1 | tee build.log
+          set +e
+          make -k -j"$(nproc)" $MAKE_ARGS Image.gz dtbo.img Image.gz-dtb 2>&1 | tee build.log
+          RC=${PIPESTATUS[0]}
+          echo "build_exit=$RC" | tee -a build.log
+          echo "build_exit=$RC" >> "$GITHUB_OUTPUT"
+          grep -n "drivers/staging/kernelsu" build.log | grep -iE "error:|warning:" | head -40 || true
 
       - name: Upload build log
         if: always()
@@ -123,7 +103,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Prepare artifacts
-        if: steps.build.outcome == 'success'
+        if: steps.build.outputs.build_exit == '0'
         run: |
           mkdir -p artifacts
           BOOT=out/arch/arm64/boot
@@ -134,9 +114,15 @@ jobs:
           ls -lh artifacts/
 
       - name: Upload kernel artifacts
-        if: steps.build.outcome == 'success'
+        if: steps.build.outputs.build_exit == '0'
         uses: actions/upload-artifact@v4
         with:
           name: raphael-ksu332-kernel
           path: artifacts/
           if-no-files-found: error
+
+      - name: Fail if build failed
+        if: steps.build.outputs.build_exit != '0'
+        run: |
+          echo "KSU 3.3.2 build failed (exit ${{ steps.build.outputs.build_exit }}); see ksu332-build-log"
+          exit 1
