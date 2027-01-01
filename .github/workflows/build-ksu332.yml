@@ -70,6 +70,13 @@ jobs:
           cp -r "$KSU_SRC" drivers/staging/kernelsu
           # in-tree build reads Makefile (not Kbuild); upstream Kbuild defines obj-$(CONFIG_KSU) and kernelsu-objs
           cp drivers/staging/kernelsu/Kbuild drivers/staging/kernelsu/Makefile
+          # upstream KSU_KERNEL_DIR assumes OOT M= builds; under O=out it resolves
+          # relative to out/, so pin absolute srctree paths for -I
+          cat >> drivers/staging/kernelsu/Makefile <<'EOF'
+ccflags-y += -I$(abspath $(srctree))/drivers/staging/kernelsu \
+             -I$(abspath $(srctree))/drivers/staging/kernelsu/include \
+             -I$(abspath $(srctree))/drivers/staging/kernelsu/include/uapi
+EOF
           echo "after:"
           find drivers/staging/kernelsu -type f | wc -l
 
