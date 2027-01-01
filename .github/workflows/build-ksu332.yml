@@ -73,12 +73,41 @@ jobs:
           echo "after:"
           find drivers/staging/kernelsu -type f | wc -l
 
-      - name: Read defconfig
+      - name: Read defconfig and enable KSU prerequisites
         run: |
           make $MAKE_ARGS raphael_defconfig
+          # upstream Kconfig: config KSU depends on KPROBES && EXT4_FS
+          ./scripts/config --file out/.config --enable CONFIG_KPROBES
+          make $MAKE_ARGS olddefconfig
+          echo "=== KSU / KPROBES config ==="
+          grep -E "CONFIG_KSU=|CONFIG_KPROBES=|CONFIG_EXT4_FS=" out/.config
+
+      - name: Probe KSU submodule build (fast error feedback)
+        id: probe
+        run: |
+          set +e
+          make -j"$(nproc)" $MAKE_ARGS drivers/staging/kernelsu/kernelsu.o 2>&1 | tee ksu-probe.log
+          RC=${PIPESTATUS[0]}
+          echo "probe_exit=$RC" | tee -a ksu-probe.log
+          echo "probe_exit=$RC" >> "$GITHUB_OUTPUT"
+
+      - name: Upload KSU probe log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ksu332-probe-log
+          path: ksu-probe.log
+          if-no-files-found: ignore
+
+      - name: Fail fast if KSU probe failed
+        if: steps.probe.outputs.probe_exit != '0'
+        run: |
+          echo "KSU 3.3.2 failed to compile against 4.14 kernel; see ksu332-probe-log"
+          exit 1
 
       - name: Build kernel
         id: build
+        if: steps.probe.outputs.probe_exit == '0'
         run: |
           set -o pipefail
           make -j"$(nproc)" $MAKE_ARGS Image.gz dtbo.img Image.gz-dtb 2>&1 | tee build.log
