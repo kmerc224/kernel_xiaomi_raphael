@@ -7,11 +7,6 @@ on:
         description: '源码分支/标签/提交；留空则使用触发工作流的分支'
         required: false
         default: ''
-      enable_lto:
-        description: '开启 clang LTO（云端资源足够，默认开启；取消则关闭以加速）'
-        type: boolean
-        required: false
-        default: true
 
 permissions:
   contents: read
@@ -60,16 +55,6 @@ jobs:
       - name: Read defconfig
         run: |
           make $MAKE_ARGS raphael_defconfig
-
-      - name: Disable LTO (only when requested)
-        if: ${{ inputs.enable_lto == false }}
-        run: |
-          ./scripts/config --file out/.config -d LTO_CLANG -e LTO_NONE
-          make $MAKE_ARGS olddefconfig
-
-      - name: Confirm LTO setting
-        run: |
-          grep -E '^CONFIG_LTO' out/.config
 
       - name: Build kernel
         run: |
