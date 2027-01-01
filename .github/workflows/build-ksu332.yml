@@ -68,13 +68,26 @@ jobs:
           echo "KSU_ABS=$KSU_ABS" >> "$GITHUB_ENV"
           echo "before:"
           find drivers/staging/kernelsu -type f | wc -l
+          # stash Helium's 4.14 compat layer BEFORE deleting
+          mkdir -p "$RUNNER_TEMP/helium-compat"
+          cp -a drivers/staging/kernelsu/kernel_compat.h \
+                drivers/staging/kernelsu/kernel_includes.h \
+                drivers/staging/kernelsu/downstream \
+                drivers/staging/kernelsu/external \
+                "$RUNNER_TEMP/helium-compat/"
           rm -rf drivers/staging/kernelsu
           cp -r "$KSU_SRC" drivers/staging/kernelsu
+          # restore 4.14 compat layer into upstream tree
+          cp -a "$RUNNER_TEMP/helium-compat"/kernel_compat.h \
+                "$RUNNER_TEMP/helium-compat"/kernel_includes.h \
+                "$RUNNER_TEMP/helium-compat"/downstream \
+                "$RUNNER_TEMP/helium-compat"/external \
+                drivers/staging/kernelsu/
           # in-tree build reads Makefile (not Kbuild); upstream Kbuild defines obj-$(CONFIG_KSU) and kernelsu-objs
           cp drivers/staging/kernelsu/Kbuild drivers/staging/kernelsu/Makefile
           # upstream Kbuild assumes OOT M= builds; under O=out -I resolves
-          # relative to out/, so pin literal absolute paths
-          echo "ccflags-y += -I$KSU_ABS -I$KSU_ABS/include -I$KSU_ABS/include/uapi" >> drivers/staging/kernelsu/Makefile
+          # relative to out/, so pin literal absolute paths; inject compat + relax -Werror
+          echo "ccflags-y += -I$KSU_ABS -I$KSU_ABS/include -I$KSU_ABS/include/uapi -include $KSU_ABS/kernel_compat.h -Wno-error" >> drivers/staging/kernelsu/Makefile
           echo "after:"
           find drivers/staging/kernelsu -type f | wc -l
 
