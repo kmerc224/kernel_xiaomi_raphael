@@ -76,8 +76,10 @@ jobs:
       - name: Read defconfig and enable KSU prerequisites
         run: |
           make $MAKE_ARGS raphael_defconfig
-          # upstream Kconfig: config KSU depends on KPROBES && EXT4_FS
-          ./scripts/config --file out/.config --enable CONFIG_KPROBES
+          # upstream Kconfig: config KSU depends on KPROBES && EXT4_FS;
+          # on 4.14 KPROBES depends on MODULES && HAVE_KPROBES
+          ./scripts/config --file out/.config \
+            --enable CONFIG_MODULES --enable CONFIG_KPROBES
           make $MAKE_ARGS olddefconfig
           echo "=== KSU / KPROBES config ==="
           grep -E "CONFIG_KSU=|CONFIG_KPROBES=|CONFIG_EXT4_FS=" out/.config
