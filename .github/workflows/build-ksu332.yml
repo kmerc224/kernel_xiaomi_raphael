@@ -1,0 +1,111 @@
+name: Build Kernel with upstream KSU 3.3.2 (experiment)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu_ref:
+        description: 'tiann/KernelSU tag or branch'
+        required: false
+        default: 'v3.3.2'
+
+permissions:
+  contents: read
+
+env:
+  CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android17-release/clang-r596125.tar.gz
+  KSU_REPO: https://github.com/tiann/KernelSU
+  MAKE_ARGS: >-
+    O=out ARCH=arm64 CC=clang
+    CLANG_TRIPLE=aarch64-linux-gnu-
+    LD=ld.lld LLVM=1 LLVM_IAS=1
+    HOSTLOADLIBES_dtc=-lyaml
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: zundamon-evo-public
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex build-essential libssl-dev libelf-dev \
+            libyaml-dev \
+            zstd lz4 device-tree-compiler curl ca-certificates \
+            cpio python3 xz-utils file
+          sudo ln -sfn /usr/bin/python3 /usr/bin/python || true
+
+      - name: Download AOSP clang-r596125
+        run: |
+          mkdir -p "$RUNNER_TEMP/clang"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "$CLANG_URL" -o "$RUNNER_TEMP/clang.tar.gz"
+          tar -xzf "$RUNNER_TEMP/clang.tar.gz" -C "$RUNNER_TEMP/clang"
+          test -x "$RUNNER_TEMP/clang/bin/clang"
+          echo "$RUNNER_TEMP/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Verify toolchain
+        run: |
+          clang --version
+          ld.lld --version
+
+      - name: Fetch upstream KernelSU ${{ inputs.ksu_ref }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ksu"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+            "$KSU_REPO/archive/refs/tags/${{ inputs.ksu_ref }}.tar.gz" \
+            -o "$RUNNER_TEMP/ksu.tar.gz"
+          tar -xzf "$RUNNER_TEMP/ksu.tar.gz" -C "$RUNNER_TEMP/ksu"
+          test -d "$RUNNER_TEMP/ksu"/KernelSU-*/kernel
+          echo "KSU_SRC=$(echo "$RUNNER_TEMP/ksu"/KernelSU-*/kernel)" >> "$GITHUB_ENV"
+
+      - name: Replace drivers/staging/kernelsu with upstream kernel/
+        run: |
+          echo "before:"
+          find drivers/staging/kernelsu -type f | wc -l
+          rm -rf drivers/staging/kernelsu
+          cp -r "$KSU_SRC" drivers/staging/kernelsu
+          # in-tree build reads Makefile (not Kbuild); upstream Kbuild defines obj-$(CONFIG_KSU) and kernelsu-objs
+          cp drivers/staging/kernelsu/Kbuild drivers/staging/kernelsu/Makefile
+          echo "after:"
+          find drivers/staging/kernelsu -type f | wc -l
+
+      - name: Read defconfig
+        run: |
+          make $MAKE_ARGS raphael_defconfig
+
+      - name: Build kernel
+        id: build
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" $MAKE_ARGS Image.gz dtbo.img Image.gz-dtb 2>&1 | tee build.log
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ksu332-build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Prepare artifacts
+        if: steps.build.outcome == 'success'
+        run: |
+          mkdir -p artifacts
+          BOOT=out/arch/arm64/boot
+          cp -f "$BOOT/Image.gz" artifacts/Image.gz
+          cp -f "$BOOT/dtbo.img" artifacts/dtbo.img
+          GZ_SIZE=$(wc -c < "$BOOT/Image.gz")
+          tail -c +$((GZ_SIZE + 1)) "$BOOT/Image.gz-dtb" > artifacts/dtb
+          ls -lh artifacts/
+
+      - name: Upload kernel artifacts
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: raphael-ksu332-kernel
+          path: artifacts/
+          if-no-files-found: error
