@@ -66,6 +66,10 @@ jobs:
         run: |
           KSU_ABS="$(pwd)/drivers/staging/kernelsu"
           echo "KSU_ABS=$KSU_ABS" >> "$GITHUB_ENV"
+          # Upstream Kbuild computes KSU_KERNEL_DIR := $(srctree)/$(src) which,
+          # under O=out in-tree builds, resolves relative to out/ and breaks -I.
+          # Exporting an absolute path makes `ifndef KSU_KERNEL_DIR` skip that.
+          echo "KSU_KERNEL_DIR=$KSU_ABS" >> "$GITHUB_ENV"
           echo "before:"
           find drivers/staging/kernelsu -type f | wc -l
           # stash Helium's 4.14 compat layer BEFORE deleting
@@ -85,9 +89,11 @@ jobs:
                 drivers/staging/kernelsu/
           # in-tree build reads Makefile (not Kbuild); upstream Kbuild defines obj-$(CONFIG_KSU) and kernelsu-objs
           cp drivers/staging/kernelsu/Kbuild drivers/staging/kernelsu/Makefile
-          # upstream Kbuild assumes OOT M= builds; under O=out -I resolves
-          # relative to out/, so pin literal absolute paths; inject compat + relax -Werror
-          echo "ccflags-y += -I$KSU_ABS -I$KSU_ABS/include -I$KSU_ABS/include/uapi -include $KSU_ABS/kernel_compat.h -Wno-error" >> drivers/staging/kernelsu/Makefile
+          # append the exact same flags to BOTH Kbuild and Makefile so either
+          # kbuild path picks up the compat pre-include and relaxed -Werror
+          for f in Kbuild Makefile; do
+            echo "ccflags-y += -I$KSU_ABS -I$KSU_ABS/include -I$KSU_ABS/include/uapi -Wno-error" >> "drivers/staging/kernelsu/$f"
+          done
           echo "after:"
           find drivers/staging/kernelsu -type f | wc -l
 
