@@ -60,7 +60,12 @@ jobs:
             -o "$RUNNER_TEMP/ksu.tar.gz"
           tar -xzf "$RUNNER_TEMP/ksu.tar.gz" -C "$RUNNER_TEMP/ksu"
           test -d "$RUNNER_TEMP/ksu"/KernelSU-*/kernel
-          echo "KSU_SRC=$(echo "$RUNNER_TEMP/ksu"/KernelSU-*/kernel)" >> "$GITHUB_ENV"
+          KSU_ROOT=$(echo "$RUNNER_TEMP/ksu"/KernelSU-*)
+          # kernel/include/uapi is a symlink to ../../uapi (repo top-level).
+          # Extracting only kernel/ leaves a dangling symlink; materialize it.
+          rm -f "$KSU_ROOT/kernel/include/uapi"
+          cp -a "$KSU_ROOT/uapi" "$KSU_ROOT/kernel/include/uapi"
+          echo "KSU_SRC=$KSU_ROOT/kernel" >> "$GITHUB_ENV"
 
       - name: Replace drivers/staging/kernelsu with upstream kernel/
         run: |
