@@ -108,11 +108,18 @@ jobs:
           echo "=== KSU / KPROBES config ==="
           grep -E "CONFIG_KSU=|CONFIG_KPROBES=|CONFIG_EXT4_FS=" out/.config
 
+      - name: Probe actual clang command line (dry-run)
+        run: |
+          echo "=== Kbuild tail ==="
+          tail -5 drivers/staging/kernelsu/Kbuild
+          echo "=== dry-run command for core/init.o ==="
+          make -n V=1 $MAKE_ARGS Image.gz 2>&1 | grep -m1 "kernelsu/core/init.c" || true
+
       - name: Build kernel
         id: build
         run: |
           set +e
-          make -k -j"$(nproc)" $MAKE_ARGS Image.gz dtbo.img Image.gz-dtb 2>&1 | tee build.log
+          make -k -j"$(nproc)" V=1 $MAKE_ARGS Image.gz dtbo.img Image.gz-dtb 2>&1 | tee build.log
           RC=${PIPESTATUS[0]}
           echo "build_exit=$RC" | tee -a build.log
           echo "build_exit=$RC" >> "$GITHUB_OUTPUT"
