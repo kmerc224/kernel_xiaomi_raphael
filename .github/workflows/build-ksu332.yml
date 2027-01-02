@@ -123,9 +123,10 @@ jobs:
           # kbuild path picks up the compat pre-include and relaxed -Werror
           for f in Kbuild Makefile; do
             echo "ccflags-y += -I$KSU_ABS -I$KSU_ABS/include -I$KSU_ABS/include/uapi -I$KSU_ABS/include/shim -include $KSU_ABS/ksu414-compat.h -DKSU_VERSION=32767 -Wno-error" >> "drivers/staging/kernelsu/$f"
-            # Helium's 4.14 SELinux files rely on the unity build's pre-includes
-            for o in selinux/rules.o selinux/sepolicy.o feature/selinux_hide.o; do
-              echo "CFLAGS_$o += -include $KSU_ABS/ksu414-helium-selinux-pre.h" >> "drivers/staging/kernelsu/$f"
+            # Helium's 4.14 SELinux files rely on the unity build's pre-includes.
+            # kbuild uses CFLAGS_$(basetarget).o where basetarget=$(basename $(notdir $@)).
+            for o in rules sepolicy selinux_hide; do
+              echo "CFLAGS_$o.o += -include $KSU_ABS/ksu414-helium-selinux-pre.h" >> "drivers/staging/kernelsu/$f"
             done
           done
           # nolibc preinit runner: 4.14 has no UAPI linux/mount.h (MS_* live in
